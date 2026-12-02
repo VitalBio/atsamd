@@ -332,7 +332,16 @@ impl<S: Sercom> Registers<S> {
 
     #[inline]
     pub(super) fn cmd_stop(&mut self) {
-        self.issue_command(MASTER_ACT_STOP)
+        // A failed transfer can leave another controller owning the bus.
+        if self.read_status().busstate() == BusState::Owner {
+            self.issue_command(MASTER_ACT_STOP);
+
+            for _ in 0..10_000 {
+                if self.read_status().busstate() != BusState::Owner {
+                    break;
+                }
+            }
+        }
     }
 
     #[inline]
