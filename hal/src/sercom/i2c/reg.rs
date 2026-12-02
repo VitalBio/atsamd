@@ -7,6 +7,8 @@ use crate::pac;
 use crate::sercom::*;
 use crate::time::Hertz;
 
+const I2C_TIMEOUT: u32 = 600_000;
+
 const MASTER_ACT_READ: u8 = 2;
 const MASTER_ACT_STOP: u8 = 3;
 
@@ -229,8 +231,12 @@ impl<S: Sercom> Registers<S> {
         }
 
         // wait for transmission to complete
-        while !self.i2c_master().intflag.read().mb().bit_is_set() {}
-        self.read_status().check_bus_error()
+        for _ in 0..I2C_TIMEOUT {
+            if self.i2c_master().intflag.read().mb().bit_is_set() {
+                return self.read_status().check_bus_error();
+            }
+        }
+        Err(Error::Timeout)
     }
 
     /// Start a blocking read transaction
@@ -257,18 +263,17 @@ impl<S: Sercom> Registers<S> {
         }
 
         // wait for transmission to complete
-        loop {
+        for _ in 0..I2C_TIMEOUT {
             let intflag = self.i2c_master().intflag.read();
             // If arbitration was lost, it will be signalled via the mb bit
             if intflag.mb().bit_is_set() {
                 return Err(Error::ArbitrationLost);
             }
             if intflag.sb().bit_is_set() || intflag.error().bit_is_set() {
-                break;
+                return self.read_status().check_bus_error();
             }
         }
-
-        self.read_status().check_bus_error()
+        Err(Error::Timeout)
     }
 
     /// Start DMA write:
@@ -363,28 +368,35 @@ impl<S: Sercom> Registers<S> {
                 self.i2c_master().data.write(|w| w.bits(*b));
             }
 
-            loop {
-                let intflag = self.i2c_master().intflag.read();
-                if intflag.mb().bit_is_set() || intflag.error().bit_is_set() {
-                    break;
+            'timeout: {
+                for _ in 0..I2C_TIMEOUT {
+                    let intflag = self.i2c_master().intflag.read();
+                    if intflag.mb().bit_is_set() || intflag.error().bit_is_set() {
+                        self.read_status().check_bus_error()?;
+                        break 'timeout;
+                    }
                 }
+                return Err(Error::Timeout);
             }
-            self.read_status().check_bus_error()?;
         }
         Ok(())
     }
 
     #[inline]
-    pub(super) fn read_one(&mut self) -> u8 {
-        while !self.i2c_master().intflag.read().sb().bit_is_set() {}
-        self.i2c_master().data.read().bits()
+    pub(super) fn read_one(&mut self) -> Result<u8, Error> {
+        for _ in 0..I2C_TIMEOUT {
+            if self.i2c_master().intflag.read().sb().bit_is_set() {
+                return Ok(self.i2c_master().data.read().bits());
+            }
+        }
+        Err(Error::Timeout)
     }
 
     #[inline]
     pub(super) fn fill_buffer(&mut self, buffer: &mut [u8]) -> Result<(), Error> {
         // Some manual iterator gumph because we need to ack bytes after the first.
         let mut iter = buffer.iter_mut();
-        *iter.next().expect("buffer len is at least 1") = self.read_one();
+        *iter.next().expect("buffer len is at least 1") = self.read_one()?;
 
         loop {
             match iter.next() {
@@ -392,7 +404,7 @@ impl<S: Sercom> Registers<S> {
                 Some(dest) => {
                     // Ack the last byte so that we can receive another one
                     self.cmd_read();
-                    *dest = self.read_one();
+                    *dest = self.read_one()?;
                 }
             }
         }
