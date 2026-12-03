@@ -262,18 +262,7 @@ impl<S: Sercom> Registers<S> {
                 .write(|w| w.addr().bits(encode_read_address(addr)));
         }
 
-        // wait for transmission to complete
-        for _ in 0..I2C_TIMEOUT {
-            let intflag = self.i2c_master().intflag.read();
-            // If arbitration was lost, it will be signalled via the mb bit
-            if intflag.mb().bit_is_set() {
-                return Err(Error::ArbitrationLost);
-            }
-            if intflag.sb().bit_is_set() || intflag.error().bit_is_set() {
-                return self.read_status().check_bus_error();
-            }
-        }
-        Err(Error::Timeout)
+        self.wait_for_read_byte()
     }
 
     /// Start DMA write:
@@ -383,13 +372,25 @@ impl<S: Sercom> Registers<S> {
     }
 
     #[inline]
-    pub(super) fn read_one(&mut self) -> Result<u8, Error> {
+    fn wait_for_read_byte(&self) -> Result<(), Error> {
         for _ in 0..I2C_TIMEOUT {
-            if self.i2c_master().intflag.read().sb().bit_is_set() {
-                return Ok(self.i2c_master().data.read().bits());
+            let intflag = self.i2c_master().intflag.read();
+            let byte_ready = intflag.sb().bit_is_set();
+            // MB can signal an address NACK or arbitration loss during a read.
+            if byte_ready || intflag.mb().bit_is_set() || intflag.error().bit_is_set() {
+                self.read_status().check_bus_error()?;
+                if byte_ready {
+                    return Ok(());
+                }
             }
         }
         Err(Error::Timeout)
+    }
+
+    #[inline]
+    pub(super) fn read_one(&mut self) -> Result<u8, Error> {
+        self.wait_for_read_byte()?;
+        Ok(self.i2c_master().data.read().bits())
     }
 
     #[inline]
