@@ -7,9 +7,9 @@ impl<C: AnyConfig> Write for I2c<C> {
     type Error = Error;
 
     fn write(&mut self, addr: u8, bytes: &[u8]) -> Result<(), Self::Error> {
-        self.do_write(addr, bytes)?;
+        let result = self.do_write(addr, bytes);
         self.cmd_stop();
-        Ok(())
+        result
     }
 }
 
@@ -17,9 +17,9 @@ impl<C: AnyConfig> Read for I2c<C> {
     type Error = Error;
 
     fn read(&mut self, addr: u8, buffer: &mut [u8]) -> Result<(), Self::Error> {
-        self.do_read(addr, buffer)?;
+        let result = self.do_read(addr, buffer);
         self.cmd_stop();
-        Ok(())
+        result
     }
 }
 
@@ -27,8 +27,8 @@ impl<C: AnyConfig> WriteRead for I2c<C> {
     type Error = Error;
 
     fn write_read(&mut self, addr: u8, bytes: &[u8], buffer: &mut [u8]) -> Result<(), Self::Error> {
-        self.do_write_read(addr, bytes, buffer)?;
+        let result = self.do_write_read(addr, bytes, buffer);
         self.cmd_stop();
-        Ok(())
+        result
     }
 }
